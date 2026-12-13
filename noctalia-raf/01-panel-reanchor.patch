@@ -1,271 +1,23 @@
-From 21bfa95709f34b78e73b289cd6d4604dec4e23b3 Mon Sep 17 00:00:00 2001
+From 7efb400d77668c3bdac2c455dbcaf19fb456a2cf Mon Sep 17 00:00:00 2001
 From: rozeraf <136557397+rozeraf@users.noreply.github.com>
-Date: Tue, 17 Nov 2026 20:11:42 +0500
-Subject: [PATCH] feat(plugins): add noctalia.openPanel and slide attached
- panels to a new anchor
+Date: Sun, 13 Dec 2026 22:41:27 +0500
+Subject: [PATCH 1/3] feat(panel): slide an open attached panel to a new click
+ anchor
 
-Opening an attached panel that is already open from another point of the
-same bar slides it there through layer-shell margins instead of destroying
-and recreating the surface, so a bar widget can make its dropdown follow
-the hovered item without flicker.
+Clicking another widget that opens the same attached, near-click panel
+destroyed the surface and recreated it under the new anchor. Animate the
+layer-shell margin along the bar instead. Panels that ask for another size,
+moved to another bar or output, or are still revealing reopen as before.
 ---
- docs/plugin-api.json                          |   6 +
- docs/user/plugins/development/runtime-api.mdx |  25 ++--
- src/app/application_services.cpp              |   8 +-
- src/scripting/luau_host.cpp                   |  20 +++
- src/scripting/luau_host.h                     |   1 +
- src/scripting/plugin_api.h                    |   3 +-
- src/scripting/script_api_context.h            |  11 +-
- src/scripting/script_runtime.cpp              |   4 +-
- src/scripting/script_runtime.h                |   3 +-
- src/scripting/script_runtime_types.h          |   2 +-
- src/shell/bar/widgets/plugin_widget.cpp       |   6 +-
- src/shell/panel/panel_manager.cpp             | 126 +++++++++++++++++-
- src/shell/panel/panel_manager.h               |  21 +++
- 13 files changed, 209 insertions(+), 27 deletions(-)
+ src/shell/panel/panel_manager.cpp | 138 +++++++++++++++++++++++++++++-
+ src/shell/panel/panel_manager.h   |  23 +++++
+ 2 files changed, 157 insertions(+), 4 deletions(-)
 
-diff --git a/docs/plugin-api.json b/docs/plugin-api.json
-index c2fed7b72..6f58da85b 100644
---- a/docs/plugin-api.json
-+++ b/docs/plugin-api.json
-@@ -322,5 +322,11 @@
-     "noctaliaVersion": null,
-     "feature": "notification-actions",
-     "introduced": "Action buttons on `noctalia.notify` and `noctalia.notifyError` through an options table (`actions`, `onAction`, `context`), plus `noctalia.openPath` and `noctalia.revealPath` for opening a file or showing it selected in the file manager."
-+  },
-+  {
-+    "level": 57,
-+    "noctaliaVersion": null,
-+    "feature": "open-panel",
-+    "introduced": "`noctalia.openPanel` for opening a plugin panel without toggling it closed; an attached panel opened from a bar widget that is already open slides to the new click position instead of reopening."
-   }
- ]
-diff --git a/docs/user/plugins/development/runtime-api.mdx b/docs/user/plugins/development/runtime-api.mdx
-index e34b37dbf..3000ee91b 100644
---- a/docs/user/plugins/development/runtime-api.mdx
-+++ b/docs/user/plugins/development/runtime-api.mdx
-@@ -30,18 +30,19 @@ When a value an entry read through `getSetting` changes, the entry's `onConfigCh
- 
- ## Outputs, wallpaper, and panels
- 
--| Method                                                          | Returns         | Description                                                                                                                                            |
--| --------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
--| `noctalia.outputs()`                                            | array           | Returns connected outputs as `{ name, description, width, height, x, y, scale, focused }` tables.                                                      |
--| `noctalia.setWallpaperEnabled(connector, enabled)`              | nothing         | Enables or disables Noctalia's own wallpaper surface on one output. This is runtime-only and clears on restart.                                        |
--| `noctalia.setWallpaper(path)`                                   | nothing         | Applies and persists a wallpaper image on every output.                                                                                                |
--| `noctalia.setWallpaper(connector, path)`                        | nothing         | Applies and persists a wallpaper image on one output.                                                                                                  |
--| `noctalia.wallpaperDirectory()`                                 | string or `nil` | Returns the resolved wallpaper folder for the current theme mode, or `nil` when unset.                                                                 |
--| `noctalia.wallpaperPath(connector)`                             | string or `nil` | Returns the exact wallpaper source configured for an output, or `nil` for an unknown output. Requires <PluginApiBadge feature="wallpaper-mask" />.     |
--| `noctalia.setWallpaperMask(connector, { path, wallpaperPath })` | nothing         | Applies a source-aligned grayscale occlusion mask to every desktop-widget surface on the output. Requires <PluginApiBadge feature="wallpaper-mask" />. |
--| `noctalia.setWallpaperMask(connector, nil)`                     | nothing         | Clears this plugin runtime's mask from the output. Requires <PluginApiBadge feature="wallpaper-mask" />.                                               |
--| `noctalia.togglePanel("author/plugin:panel")`                   | nothing         | Opens or closes a plugin panel by full entry id.                                                                                                       |
--| `noctalia.openSettings()`                                       | nothing         | Opens the settings window at this plugin's own settings, closing any open panel. Requires <PluginApiBadge feature="open-settings" />.                  |
-+| Method                                                          | Returns         | Description                                                                                                                                                                                                                                                                  |
-+| --------------------------------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-+| `noctalia.outputs()`                                            | array           | Returns connected outputs as `{ name, description, width, height, x, y, scale, focused }` tables.                                                                                                                                                                            |
-+| `noctalia.setWallpaperEnabled(connector, enabled)`              | nothing         | Enables or disables Noctalia's own wallpaper surface on one output. This is runtime-only and clears on restart.                                                                                                                                                              |
-+| `noctalia.setWallpaper(path)`                                   | nothing         | Applies and persists a wallpaper image on every output.                                                                                                                                                                                                                      |
-+| `noctalia.setWallpaper(connector, path)`                        | nothing         | Applies and persists a wallpaper image on one output.                                                                                                                                                                                                                        |
-+| `noctalia.wallpaperDirectory()`                                 | string or `nil` | Returns the resolved wallpaper folder for the current theme mode, or `nil` when unset.                                                                                                                                                                                       |
-+| `noctalia.wallpaperPath(connector)`                             | string or `nil` | Returns the exact wallpaper source configured for an output, or `nil` for an unknown output. Requires <PluginApiBadge feature="wallpaper-mask" />.                                                                                                                           |
-+| `noctalia.setWallpaperMask(connector, { path, wallpaperPath })` | nothing         | Applies a source-aligned grayscale occlusion mask to every desktop-widget surface on the output. Requires <PluginApiBadge feature="wallpaper-mask" />.                                                                                                                       |
-+| `noctalia.setWallpaperMask(connector, nil)`                     | nothing         | Clears this plugin runtime's mask from the output. Requires <PluginApiBadge feature="wallpaper-mask" />.                                                                                                                                                                     |
-+| `noctalia.togglePanel("author/plugin:panel")`                   | nothing         | Opens or closes a plugin panel by full entry id.                                                                                                                                                                                                                             |
-+| `noctalia.openPanel("author/plugin:panel")`                     | nothing         | Opens a plugin panel, never closes it. From a bar widget, an attached panel that opens near the click and is already open slides to the pointer instead of reopening: a menu bar whose dropdown follows the hovered title. Requires <PluginApiBadge feature="open-panel" />. |
-+| `noctalia.openSettings()`                                       | nothing         | Opens the settings window at this plugin's own settings, closing any open panel. Requires <PluginApiBadge feature="open-settings" />.                                                                                                                                        |
- 
- `outputs()` uses the DRM connector name in `name`; that is the same connector string expected by compositor tools such as `mpvpaper`. A `[[service]]` may also define `onOutputsChanged()`, which Noctalia calls whenever the output set or geometry changes.
- 
-diff --git a/src/app/application_services.cpp b/src/app/application_services.cpp
-index 3e5240807..453109217 100644
---- a/src/app/application_services.cpp
-+++ b/src/app/application_services.cpp
-@@ -715,7 +715,13 @@ void Application::initStyleThemeAndWayland() {
-   });
- 
-   // Let a plugin toggle one of its own panels.
--  m_scriptApi.setTogglePanelHook([this](const std::string& panelId) { m_panelManager.togglePanel(panelId); });
-+  m_scriptApi.setTogglePanelHook([this](const std::string& panelId, bool open) {
-+    if (open) {
-+      m_panelManager.showPanel(panelId, PanelOpenRequest{});
-+    } else {
-+      m_panelManager.togglePanel(panelId);
-+    }
-+  });
- 
-   m_scriptApi.setIdleWatchHook([this](
-                                    std::uint64_t hostId, int watchId, std::uint32_t timeoutMs, bool ignoreInhibitors,
-diff --git a/src/scripting/luau_host.cpp b/src/scripting/luau_host.cpp
-index dfaae8118..155cd2a04 100644
---- a/src/scripting/luau_host.cpp
-+++ b/src/scripting/luau_host.cpp
-@@ -781,6 +781,17 @@ namespace {
-     return 0;
-   }
- 
-+  // openPanel(panelId) — like togglePanel, but never closes: an open panel stays open, and an
-+  // attached panel opened near a click from a bar widget moves to the pointer.
-+  int luau_openPanel(lua_State* L) {
-+    size_t len = 0;
-+    const char* panelId = luaL_checklstring(L, 1, &len);
-+    if (auto* host = hostForState(L)) {
-+      host->scriptOpenPanel(std::string(panelId, len));
-+    }
-+    return 0;
-+  }
-+
-   // openSettings() — open the settings window at this plugin's own settings. The plugin id comes
-   // from the host, so a plugin can only ever open its own page.
-   int luau_openSettings(lua_State* L) {
-@@ -2515,6 +2526,7 @@ namespace {
-       {"wallpaperPath", luau_wallpaperPath},
-       {"setWallpaperMask", luau_setWallpaperMask},
-       {"togglePanel", luau_togglePanel},
-+      {"openPanel", luau_openPanel},
-       {"openSettings", luau_openSettings},
-       {"isDarkMode", luau_isDarkMode},
-       {"getColor", luau_getColor},
-@@ -3762,6 +3774,14 @@ void LuauHost::scriptTogglePanel(std::string panelId) {
-   }
- }
- 
-+void LuauHost::scriptOpenPanel(std::string panelId) {
-+  if (m_scriptContext != nullptr) {
-+    m_scriptContext->sideEffects.push_back(
-+        {.kind = scripting::ScriptSideEffectKind::TogglePanel, .title = std::move(panelId), .body = {}, .flag = true}
-+    );
-+  }
-+}
-+
- void LuauHost::scriptOpenSettings() {
-   if (m_scriptContext != nullptr) {
-     m_scriptContext->sideEffects.push_back(
-diff --git a/src/scripting/luau_host.h b/src/scripting/luau_host.h
-index 0ac53eed5..81983977c 100644
---- a/src/scripting/luau_host.h
-+++ b/src/scripting/luau_host.h
-@@ -243,6 +243,7 @@ public:
-   void scriptSetWallpaperMask(std::string outputName, std::string path, std::string wallpaperPath);
-   // Toggle a host panel by id ("author/plugin:panel"). Queued, applied on the main thread.
-   void scriptTogglePanel(std::string panelId);
-+  void scriptOpenPanel(std::string panelId);
-   // Open the settings window at this plugin's own settings. Queued, applied on the main thread.
-   void scriptOpenSettings();
-   // noctalia.idle.watch()/unwatch(): compositor idle notifications. The Wayland objects live on
-diff --git a/src/scripting/plugin_api.h b/src/scripting/plugin_api.h
-index 930eb89a5..99441f985 100644
---- a/src/scripting/plugin_api.h
-+++ b/src/scripting/plugin_api.h
-@@ -56,7 +56,8 @@ namespace scripting {
-   inline constexpr std::uint32_t kCompositorSubscribePluginApiVersion = 54;
-   inline constexpr std::uint32_t kRingPluginApiVersion = 55;
-   inline constexpr std::uint32_t kNotificationActionsPluginApiVersion = 56;
--  inline constexpr std::uint32_t kCurrentPluginApiVersion = kNotificationActionsPluginApiVersion;
-+  inline constexpr std::uint32_t kOpenPanelPluginApiVersion = 57;
-+  inline constexpr std::uint32_t kCurrentPluginApiVersion = kOpenPanelPluginApiVersion;
- 
-   static_assert(kOldestSupportedPluginApiVersion <= kCurrentPluginApiVersion);
- 
-diff --git a/src/scripting/script_api_context.h b/src/scripting/script_api_context.h
-index bf5cc45c7..e9fecabbe 100644
---- a/src/scripting/script_api_context.h
-+++ b/src/scripting/script_api_context.h
-@@ -280,12 +280,13 @@ namespace scripting {
- 
-     SystemMonitorService* systemMonitor() const noexcept { return m_systemMonitor.load(std::memory_order_acquire); }
- 
--    // Toggles a host panel by id. Wired to PanelManager in Application; main thread only.
--    void setTogglePanelHook(std::function<void(const std::string&)> hook) { m_togglePanelHook = std::move(hook); }
-+    // Toggles (open = false) or opens (open = true) a host panel by id. Wired to PanelManager in
-+    // Application; main thread only.
-+    void setTogglePanelHook(std::function<void(const std::string&, bool)> hook) { m_togglePanelHook = std::move(hook); }
- 
--    void invokeTogglePanel(const std::string& panelId) const {
-+    void invokeTogglePanel(const std::string& panelId, bool open = false) const {
-       if (m_togglePanelHook) {
--        m_togglePanelHook(panelId);
-+        m_togglePanelHook(panelId, open);
-       }
-     }
- 
-@@ -492,7 +493,7 @@ namespace scripting {
-     std::function<void(const std::string&, const std::string&)> m_wallpaperHook;
-     SetWallpaperMaskHook m_wallpaperMaskHook;
-     ClearWallpaperMasksHook m_clearWallpaperMasksHook;
--    std::function<void(const std::string&)> m_togglePanelHook;
-+    std::function<void(const std::string&, bool)> m_togglePanelHook;
-     std::function<void(const std::string&)> m_openPluginSettingsHook;
-     LoadSoundHook m_loadSoundHook;
-     PlaySoundHook m_playSoundHook;
-diff --git a/src/scripting/script_runtime.cpp b/src/scripting/script_runtime.cpp
-index 8c9a05b37..e78475d01 100644
---- a/src/scripting/script_runtime.cpp
-+++ b/src/scripting/script_runtime.cpp
-@@ -215,9 +215,9 @@ namespace scripting {
-           break;
-         case ScriptSideEffectKind::TogglePanel:
-           if (togglePanelCallback) {
--            togglePanelCallback(effect.title);
-+            togglePanelCallback(effect.title, effect.flag);
-           } else {
--            api.invokeTogglePanel(effect.title);
-+            api.invokeTogglePanel(effect.title, effect.flag);
-           }
-           break;
-         case ScriptSideEffectKind::OpenPluginSettings:
-diff --git a/src/scripting/script_runtime.h b/src/scripting/script_runtime.h
-index 23220d043..8f424e79f 100644
---- a/src/scripting/script_runtime.h
-+++ b/src/scripting/script_runtime.h
-@@ -38,7 +38,8 @@ namespace scripting {
-   class ScriptRuntime {
-   public:
-     using SubscriberId = std::uint64_t;
--    using TogglePanelCallback = std::function<void(std::string_view)>;
-+    // (panel id, open): open = true opens or moves the panel instead of toggling it.
-+    using TogglePanelCallback = std::function<void(std::string_view, bool)>;
- 
-     explicit ScriptRuntime(
-         std::string runtimeName, ScriptSettings settings, ScriptApiContext& api, std::filesystem::path pluginDir,
-diff --git a/src/scripting/script_runtime_types.h b/src/scripting/script_runtime_types.h
-index 69433621a..580507160 100644
---- a/src/scripting/script_runtime_types.h
-+++ b/src/scripting/script_runtime_types.h
-@@ -252,7 +252,7 @@ namespace scripting {
-     // IdleWatch: the idle timeout.
-     std::uint32_t timeoutMs = 0;
-     // IdleWatch: ignore idle inhibitors. SetWallpaperEnabled: enabled. ShowOsd: inactive.
--    // NightLightCommand: the requested on/off state.
-+    // NightLightCommand: the requested on/off state. TogglePanel: open only (never close).
-     bool flag = false;
-     // ShowOsd: progress from 0 to 1, nullopt for no bar.
-     std::optional<double> number;
-diff --git a/src/shell/bar/widgets/plugin_widget.cpp b/src/shell/bar/widgets/plugin_widget.cpp
-index ea0456d13..c9c1f3210 100644
---- a/src/shell/bar/widgets/plugin_widget.cpp
-+++ b/src/shell/bar/widgets/plugin_widget.cpp
-@@ -307,12 +307,14 @@ void PluginWidget::create() {
-   auto alive = std::weak_ptr<bool>(m_alive);
-   m_runtime = std::make_shared<scripting::ScriptRuntime>(
-       m_entryId, m_settings, m_scriptApi, m_pluginDir, m_httpClient, m_clipboard,
--      [this, alive](std::string_view panelId) {
-+      [this, alive](std::string_view panelId, bool open) {
-         auto token = alive.lock();
-         if (token == nullptr || !*token) {
-           return;
-         }
--        requestPanelToggle(panelId);
-+        requestPanelToggle(
-+            panelId, {}, std::nullopt, std::nullopt, open ? PanelActivation::Open : PanelActivation::Toggle
-+        );
-       }
-   );
- 
 diff --git a/src/shell/panel/panel_manager.cpp b/src/shell/panel/panel_manager.cpp
-index fea67468d..4115393a9 100644
+index e572757f9..05d426511 100644
 --- a/src/shell/panel/panel_manager.cpp
 +++ b/src/shell/panel/panel_manager.cpp
-@@ -634,6 +634,11 @@ void PanelManager::openPanel(const std::string& panelId, PanelOpenRequest reques
+@@ -658,6 +658,11 @@ void PanelManager::openPanel(const std::string& panelId, PanelOpenRequest reques
      return;
    }
  
@@ -277,7 +29,7 @@ index fea67468d..4115393a9 100644
    if (m_closeDesktopWidgetsEditor) {
      m_closeDesktopWidgetsEditor();
    }
-@@ -1042,6 +1047,7 @@ void PanelManager::openPanel(const std::string& panelId, PanelOpenRequest reques
+@@ -1066,6 +1071,7 @@ void PanelManager::openPanel(const std::string& panelId, PanelOpenRequest reques
      m_sourceBarName.clear();
      m_attachedPanelGeometry.reset();
      m_contentFit = {};
@@ -285,7 +37,7 @@ index fea67468d..4115393a9 100644
      m_attachedToBar = false;
      m_attachedOpenAnimationPending = false;
    };
-@@ -1123,17 +1129,27 @@ void PanelManager::openPanel(const std::string& panelId, PanelOpenRequest reques
+@@ -1158,17 +1164,27 @@ void PanelManager::openPanel(const std::string& panelId, PanelOpenRequest reques
        }
        return centered;
      };
@@ -315,7 +67,7 @@ index fea67468d..4115393a9 100644
        const auto centeredX = barLeft + (barRight - barLeft - static_cast<std::int32_t>(panelWidth)) / 2;
        const auto desiredX =
            static_cast<std::int32_t>(std::lround(request.anchorX - static_cast<float>(panelWidth) * 0.5F));
-@@ -1151,6 +1167,9 @@ void PanelManager::openPanel(const std::string& panelId, PanelOpenRequest reques
+@@ -1186,6 +1202,9 @@ void PanelManager::openPanel(const std::string& panelId, PanelOpenRequest reques
        surfaceX = visualX - crossOutsetStart;
        surfaceY = barIsBottom ? visualY - mainBleedAway : visualY;
      }
@@ -325,8 +77,8 @@ index fea67468d..4115393a9 100644
      // Keep the surface origin on the output by trimming overhang past the start edges;
      // the trimmed bleed is off-screen anyway. Hyprland picks a layer popup's monitor
      // from the parent surface's top-left corner, so an origin on a neighboring output
-@@ -1252,6 +1271,20 @@ void PanelManager::openPanel(const std::string& panelId, PanelOpenRequest reques
-       attachedMarginTop = surfaceY - barReserved;
+@@ -1296,6 +1315,22 @@ void PanelManager::openPanel(const std::string& panelId, PanelOpenRequest reques
+       attachedMarginLeft -= otherBarsReservedOnEdge(m_config, m_platform, request.output, "left", barConfig.name);
      }
  
 +    m_attachedSlide = AttachedSlide{
@@ -335,6 +87,8 @@ index fea67468d..4115393a9 100644
 +        .minPos = slideMin,
 +        .maxPos = slideMax,
 +        .panelMain = static_cast<std::int32_t>(barIsVertical ? panelHeight : panelWidth),
++        .preferredWidth = m_activePanel->preferredWidth(),
++        .preferredHeight = m_activePanel->preferredHeight(),
 +        .crossOutsetStart = crossOutsetStart,
 +        .visual = barIsVertical ? visualY : visualX,
 +        .marginTop = attachedMarginTop,
@@ -346,7 +100,7 @@ index fea67468d..4115393a9 100644
      auto attachedConfig = LayerSurfaceConfig{
          .nameSpace = "noctalia-attached-panel",
          .layer = panelLayer,
-@@ -1737,6 +1770,7 @@ void PanelManager::destroyPanel() {
+@@ -1781,6 +1816,7 @@ void PanelManager::destroyPanel() {
    m_sourceBarName.clear();
    m_attachedPanelGeometry.reset();
    m_contentFit = {};
@@ -354,7 +108,7 @@ index fea67468d..4115393a9 100644
    m_attachedToBar = false;
    m_attachedOpenAnimationPending = false;
    if (m_platform != nullptr) {
-@@ -1754,6 +1788,94 @@ void PanelManager::destroyPanel() {
+@@ -1798,6 +1834,100 @@ void PanelManager::destroyPanel() {
    }
  }
  
@@ -378,6 +132,13 @@ index fea67468d..4115393a9 100644
 +  }
 +  // Still revealing: the reveal animates a fixed geometry, so let a reopen restart it.
 +  if (m_attachedOpenAnimationPending || m_attachedRevealProgress < 1.0F) {
++    return false;
++  }
++
++  // A context can ask for another size (the control center's sidebar differs per section).
++  m_activePanel->setPendingOpenContext(request.context);
++  if (m_activePanel->preferredWidth() != m_attachedSlide.preferredWidth
++      || m_activePanel->preferredHeight() != m_attachedSlide.preferredHeight) {
 +    return false;
 +  }
 +
@@ -417,15 +178,14 @@ index fea67468d..4115393a9 100644
 +    return;
 +  }
 +  m_attachedSlide.visual = visual;
-+  const std::int32_t origin = visual - m_attachedSlide.crossOutsetStart;
 +  const auto shift = [&](AttachedPanelGeometry& g) {
 +    (m_attachedSlide.vertical ? g.y : g.x) += static_cast<float>(delta);
 +  };
 +  if (m_attachedSlide.vertical) {
-+    m_attachedSlide.marginTop = origin;
++    m_attachedSlide.marginTop += delta;
 +    m_contentFit.slotOutputY += delta;
 +  } else {
-+    m_attachedSlide.marginLeft = origin;
++    m_attachedSlide.marginLeft += delta;
 +  }
 +  m_layerSurface->setMargins(
 +      m_attachedSlide.marginTop, m_attachedSlide.marginRight, m_attachedSlide.marginBottom, m_attachedSlide.marginLeft
@@ -449,11 +209,22 @@ index fea67468d..4115393a9 100644
  void PanelManager::togglePanel(const std::string& panelId, PanelOpenRequest request) {
    if (m_persistentHost.hasPanel(panelId)) {
      if (m_persistentHost.isOpen(panelId)) {
+@@ -1814,8 +1944,8 @@ void PanelManager::togglePanel(const std::string& panelId, PanelOpenRequest requ
+         closePanel();
+         return;
+       }
+-      // Panels placed near the clicked widget must fully reopen so geometry
+-      // and bar decoration track the new anchor.
++      // Panels placed near the clicked widget go through openPanel, which slides or
++      // reopens them so geometry and bar decoration track the new anchor.
+       if (request.hasAnchorPosition && openNearClickEnabled(m_activePanel, panelId, m_config)) {
+         openPanel(panelId, request);
+         return;
 diff --git a/src/shell/panel/panel_manager.h b/src/shell/panel/panel_manager.h
-index fa955253e..3d463c31d 100644
+index 6d8254e5d..4274af1a0 100644
 --- a/src/shell/panel/panel_manager.h
 +++ b/src/shell/panel/panel_manager.h
-@@ -188,6 +188,10 @@ private:
+@@ -189,6 +189,10 @@ private:
    void prepareFrame(bool needsUpdate, bool needsLayout);
    void applyPendingPanelFocus();
    void destroyPanel();
@@ -464,7 +235,7 @@ index fa955253e..3d463c31d 100644
    static void handleCaptureCloseFrame(void* data, wl_callback* callback, std::uint32_t time);
    // Called before the panel surface commits so outside-click dismissal is ready
    // for its first frame. The panel rect is excluded separately because
-@@ -297,6 +301,23 @@ private:
+@@ -298,6 +302,25 @@ private:
      AnimationManager::Id animation = 0;
    };
    ContentFit m_contentFit;
@@ -475,7 +246,9 @@ index fa955253e..3d463c31d 100644
 +    bool vertical = false;   // the bar is vertical: the panel slides along Y
 +    std::int32_t minPos = 0; // visual start position range along the bar
 +    std::int32_t maxPos = 0;
-+    std::int32_t panelMain = 0;        // panel extent along the bar
++    std::int32_t panelMain = 0;  // panel extent along the bar
++    float preferredWidth = 0.0F; // size the panel asked for when it opened
++    float preferredHeight = 0.0F;
 +    std::int32_t crossOutsetStart = 0; // surface origin = visual - crossOutsetStart
 +    std::int32_t visual = 0;           // current visual start position along the bar
 +    std::int32_t marginTop = 0;
@@ -488,6 +261,228 @@ index fa955253e..3d463c31d 100644
    // Fill axes derive their visual size from the compositor-configured surface
    // size in buildScene; that math also needs the trailing shadow bleed.
    bool m_panelFillWidth = false;
+-- 
+2.56.1
+
+
+From 5c36ff0303a59c7706ab897b11c93448e01b73e1 Mon Sep 17 00:00:00 2001
+From: rozeraf <136557397+rozeraf@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 22:41:39 +0500
+Subject: [PATCH 2/3] feat(plugins): add noctalia.openPanel
+
+Local backport: no plugin API level of its own, plugins feature-detect it.
+---
+ src/app/application_services.cpp        |  8 +++++++-
+ src/scripting/luau_host.cpp             | 20 ++++++++++++++++++++
+ src/scripting/luau_host.h               |  1 +
+ src/scripting/script_api_context.h      | 11 ++++++-----
+ src/scripting/script_runtime.cpp        |  4 ++--
+ src/scripting/script_runtime.h          |  3 ++-
+ src/scripting/script_runtime_types.h    |  2 +-
+ src/shell/bar/widgets/plugin_widget.cpp |  6 ++++--
+ 8 files changed, 43 insertions(+), 12 deletions(-)
+
+diff --git a/src/app/application_services.cpp b/src/app/application_services.cpp
+index d21be54cb..03a1d5cde 100644
+--- a/src/app/application_services.cpp
++++ b/src/app/application_services.cpp
+@@ -740,7 +740,13 @@ void Application::initStyleThemeAndWayland() {
+   });
+ 
+   // Let a plugin toggle one of its own panels.
+-  m_scriptApi.setTogglePanelHook([this](const std::string& panelId) { m_panelManager.togglePanel(panelId); });
++  m_scriptApi.setTogglePanelHook([this](const std::string& panelId, bool open) {
++    if (open) {
++      m_panelManager.showPanel(panelId, PanelOpenRequest{});
++    } else {
++      m_panelManager.togglePanel(panelId);
++    }
++  });
+ 
+   m_scriptApi.setIdleWatchHook([this](
+                                    std::uint64_t hostId, int watchId, std::uint32_t timeoutMs, bool ignoreInhibitors,
+diff --git a/src/scripting/luau_host.cpp b/src/scripting/luau_host.cpp
+index 31bb8a7ad..6a4239fdf 100644
+--- a/src/scripting/luau_host.cpp
++++ b/src/scripting/luau_host.cpp
+@@ -785,6 +785,17 @@ namespace {
+     return 0;
+   }
+ 
++  // openPanel(panelId): like togglePanel, but never closes: an open panel stays open, and an
++  // attached panel opened near a click from a bar widget moves to the pointer.
++  int luau_openPanel(lua_State* L) {
++    size_t len = 0;
++    const char* panelId = luaL_checklstring(L, 1, &len);
++    if (auto* host = hostForState(L)) {
++      host->scriptOpenPanel(std::string(panelId, len));
++    }
++    return 0;
++  }
++
+   // openSettings(): open the settings window at this plugin's own settings. The plugin id comes
+   // from the host, so a plugin can only ever open its own page.
+   int luau_openSettings(lua_State* L) {
+@@ -2543,6 +2554,7 @@ namespace {
+       {"wallpaperPath", luau_wallpaperPath},
+       {"setWallpaperMask", luau_setWallpaperMask},
+       {"togglePanel", luau_togglePanel},
++      {"openPanel", luau_openPanel},
+       {"openSettings", luau_openSettings},
+       {"isDarkMode", luau_isDarkMode},
+       {"getColor", luau_getColor},
+@@ -3795,6 +3807,14 @@ void LuauHost::scriptTogglePanel(std::string panelId) {
+   }
+ }
+ 
++void LuauHost::scriptOpenPanel(std::string panelId) {
++  if (m_scriptContext != nullptr) {
++    m_scriptContext->sideEffects.push_back(
++        {.kind = scripting::ScriptSideEffectKind::TogglePanel, .title = std::move(panelId), .body = {}, .flag = true}
++    );
++  }
++}
++
+ void LuauHost::scriptOpenSettings() {
+   if (m_scriptContext != nullptr) {
+     m_scriptContext->sideEffects.push_back(
+diff --git a/src/scripting/luau_host.h b/src/scripting/luau_host.h
+index c852cef4b..524d232e0 100644
+--- a/src/scripting/luau_host.h
++++ b/src/scripting/luau_host.h
+@@ -238,6 +238,7 @@ public:
+   void scriptSetWallpaperMask(std::string outputName, std::string path, std::string wallpaperPath);
+   // Toggle a host panel by id ("author/plugin:panel"). Queued, applied on the main thread.
+   void scriptTogglePanel(std::string panelId);
++  void scriptOpenPanel(std::string panelId);
+   // Open the settings window at this plugin's own settings. Queued, applied on the main thread.
+   void scriptOpenSettings();
+   // noctalia.idle.watch()/unwatch(): compositor idle notifications. The Wayland objects live on
+diff --git a/src/scripting/script_api_context.h b/src/scripting/script_api_context.h
+index e3ce0dc47..8117e50ba 100644
+--- a/src/scripting/script_api_context.h
++++ b/src/scripting/script_api_context.h
+@@ -285,12 +285,13 @@ namespace scripting {
+ 
+     SystemMonitorService* systemMonitor() const noexcept { return m_systemMonitor.load(std::memory_order_acquire); }
+ 
+-    // Toggles a host panel by id. Wired to PanelManager in Application; main thread only.
+-    void setTogglePanelHook(std::function<void(const std::string&)> hook) { m_togglePanelHook = std::move(hook); }
++    // Toggles (open = false) or opens (open = true) a host panel by id. Wired to PanelManager in
++    // Application; main thread only.
++    void setTogglePanelHook(std::function<void(const std::string&, bool)> hook) { m_togglePanelHook = std::move(hook); }
+ 
+-    void invokeTogglePanel(const std::string& panelId) const {
++    void invokeTogglePanel(const std::string& panelId, bool open = false) const {
+       if (m_togglePanelHook) {
+-        m_togglePanelHook(panelId);
++        m_togglePanelHook(panelId, open);
+       }
+     }
+ 
+@@ -516,7 +517,7 @@ namespace scripting {
+     std::function<void(const std::string&, const std::string&)> m_wallpaperHook;
+     SetWallpaperMaskHook m_wallpaperMaskHook;
+     ClearWallpaperMasksHook m_clearWallpaperMasksHook;
+-    std::function<void(const std::string&)> m_togglePanelHook;
++    std::function<void(const std::string&, bool)> m_togglePanelHook;
+     std::function<void(const std::string&)> m_openPluginSettingsHook;
+     LoadSoundHook m_loadSoundHook;
+     PlaySoundHook m_playSoundHook;
+diff --git a/src/scripting/script_runtime.cpp b/src/scripting/script_runtime.cpp
+index df2bf8368..40c813b35 100644
+--- a/src/scripting/script_runtime.cpp
++++ b/src/scripting/script_runtime.cpp
+@@ -215,9 +215,9 @@ namespace scripting {
+           break;
+         case ScriptSideEffectKind::TogglePanel:
+           if (togglePanelCallback) {
+-            togglePanelCallback(effect.title);
++            togglePanelCallback(effect.title, effect.flag);
+           } else {
+-            api.invokeTogglePanel(effect.title);
++            api.invokeTogglePanel(effect.title, effect.flag);
+           }
+           break;
+         case ScriptSideEffectKind::OpenPluginSettings:
+diff --git a/src/scripting/script_runtime.h b/src/scripting/script_runtime.h
+index 3b301674a..c80d4940b 100644
+--- a/src/scripting/script_runtime.h
++++ b/src/scripting/script_runtime.h
+@@ -38,7 +38,8 @@ namespace scripting {
+   class ScriptRuntime {
+   public:
+     using SubscriberId = std::uint64_t;
+-    using TogglePanelCallback = std::function<void(std::string_view)>;
++    // (panel id, open): open = true opens or moves the panel instead of toggling it.
++    using TogglePanelCallback = std::function<void(std::string_view, bool)>;
+ 
+     explicit ScriptRuntime(
+         std::string runtimeName, ScriptSettings settings, ScriptApiContext& api, std::filesystem::path pluginDir,
+diff --git a/src/scripting/script_runtime_types.h b/src/scripting/script_runtime_types.h
+index 0d50672d9..baec025ba 100644
+--- a/src/scripting/script_runtime_types.h
++++ b/src/scripting/script_runtime_types.h
+@@ -255,7 +255,7 @@ namespace scripting {
+     // IdleWatch: the idle timeout.
+     std::uint32_t timeoutMs = 0;
+     // IdleWatch: ignore idle inhibitors. SetWallpaperEnabled: enabled. ShowOsd: inactive.
+-    // NightLightCommand: the requested on/off state.
++    // NightLightCommand: the requested on/off state. TogglePanel: open only (never close).
+     bool flag = false;
+     // ShowOsd: progress from 0 to 1, nullopt for no bar. NightLightTemperature: the Kelvin, nullopt to clear the
+     // override.
+diff --git a/src/shell/bar/widgets/plugin_widget.cpp b/src/shell/bar/widgets/plugin_widget.cpp
+index ea0456d13..c9c1f3210 100644
+--- a/src/shell/bar/widgets/plugin_widget.cpp
++++ b/src/shell/bar/widgets/plugin_widget.cpp
+@@ -307,12 +307,14 @@ void PluginWidget::create() {
+   auto alive = std::weak_ptr<bool>(m_alive);
+   m_runtime = std::make_shared<scripting::ScriptRuntime>(
+       m_entryId, m_settings, m_scriptApi, m_pluginDir, m_httpClient, m_clipboard,
+-      [this, alive](std::string_view panelId) {
++      [this, alive](std::string_view panelId, bool open) {
+         auto token = alive.lock();
+         if (token == nullptr || !*token) {
+           return;
+         }
+-        requestPanelToggle(panelId);
++        requestPanelToggle(
++            panelId, {}, std::nullopt, std::nullopt, open ? PanelActivation::Open : PanelActivation::Toggle
++        );
+       }
+   );
+ 
+-- 
+2.56.1
+
+
+From 3c6e5a16bdffadc96f3ead4337b94f38281db0d2 Mon Sep 17 00:00:00 2001
+From: rozeraf <136557397+rozeraf@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 23:25:19 +0500
+Subject: [PATCH 3/3] fix(panel): cancel a slide when the panel closes
+
+Taken from noctalia-dev/noctalia#5790.
+---
+ src/shell/panel/panel_manager.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/src/shell/panel/panel_manager.cpp b/src/shell/panel/panel_manager.cpp
+index 05d426511..37a618bd3 100644
+--- a/src/shell/panel/panel_manager.cpp
++++ b/src/shell/panel/panel_manager.cpp
+@@ -1643,6 +1643,11 @@ void PanelManager::closePanel(bool animateClose) {
+   m_inputDispatcher.setSceneRoot(nullptr);
+   m_closing = true;
+   m_attachedOpenAnimationPending = false;
++  // An in-flight slide is owned by the scene root, so the reveal cancel below would miss it.
++  if (m_attachedSlide.animation != 0) {
++    m_animations.cancel(m_attachedSlide.animation);
++  }
++  m_attachedSlide = {};
+ 
+   if (animateClose && m_sceneRoot != nullptr && m_activePanel != nullptr && m_activePanel->wantsCloseAnimation()) {
+     const std::uint64_t gen = ++m_destroyGeneration;
 -- 
 2.56.1
 
