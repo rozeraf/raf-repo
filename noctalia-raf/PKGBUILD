@@ -5,7 +5,7 @@
 
 _pkgname=noctalia
 pkgname=noctalia-raf
-pkgver=5.7.0
+pkgver=5.8.0
 pkgrel=1
 pkgdesc='A sleek, customizable desktop shell crafted for Wayland (with local patches)'
 arch=('x86_64')
@@ -35,8 +35,8 @@ _patches=(
 
 source=("${_pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver//_/-}.tar.gz"
         "${_patches[@]}")
-sha256sums=('994d8c33051bc7abac63196e308ea668210d87cf41d7f4bbc408d5d371e37457'
-            'f152f5dcb02517de33034cafd451cd91b58c0bca6788a77ffa1b189f382b7608')
+sha256sums=('94f50753f26c9ff382b09e9c9e63389a090bc547611e370e9d35a7bb5c3af0fc'
+            'ec9ebf405e417d84016b1145f494e860be66cd166aa96543404f2a6f6b8f5380')
 
 prepare() {
   cd "${_pkgname}-${pkgver//_/-}"
